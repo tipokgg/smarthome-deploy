@@ -8,7 +8,7 @@
 - На сервере таймер `smarthome-update.timer` раз в 2 минуты запускает `scripts/update.sh`. Если у тега `main` новый образ,
   скрипт переключает на него сервис и ждёт healthcheck. Перед обновлением бэкенда он делает копию базы.
   Новая версия не поднялась: скрипт откатывает образ и базу, а сломанный образ запоминает в `state/failed` и больше не ставит.
-- Какие образы запущены, записано в `.env` (`BACKEND_IMAGE`, `FRONTEND_IMAGE`, `TV_BRIDGE_IMAGE`, по digest). После перезагрузки
+- Какие образы запущены, записано в `.env` (`BACKEND_IMAGE`, `FRONTEND_IMAGE`, `TV_BRIDGE_IMAGE`, `TUYA_BRIDGE_IMAGE`, по digest). После перезагрузки
   поднимется ровно то, что там записано.
 - Входящих подключений к серверу не нужно, от GitHub ему нужен только токен на чтение пакетов.
 
@@ -20,6 +20,7 @@
   config/router_ed25519    ключ для SSH к роутеру OpenWrt (мониторинг сети) и его known_hosts (не в git)
   data/smarthome.db        база SQLite (не в git)
   data/tv-bridge/          сертификат моста к телевизорам: его помнят сопряжённые ТВ (не в git)
+  data/tuya-bridge/        вход в облако Tuya (tuya.json: токены и local_key) и события замка (не в git)
   backups/nightly          ночные копии, 30 штук
   backups/pre-update       копии перед обновлением бэкенда, 10 штук
   state/                   блокировка и список сломанных образов
@@ -91,6 +92,39 @@ sudo docker compose up -d --wait
 Сопряжение — один раз на телевизор, на странице «ТВ»: «Сопрячь», телевизор показывает 6 символов, их ввести там же.
 Сертификат лежит в `data/tv-bridge` (в ночные копии не попадает): если его потерять, сопрягать заново.
 IP телевизора лучше закрепить на роутере: бэкенд знает телевизор по адресу из `tv.devices`.
+
+## Замок калитки (tuya-bridge)
+
+Wi-Fi-замок Tuya на батарейках спит, а локальный порт на рукопожатие не отвечает, поэтому заряд и события берутся
+из облака Tuya. Мост входит в него как интеграция Tuya в Home Assistant: по коду пользователя из приложения Smart Life
+и QR, который сканируют в приложении. Только чтение: команд замку мост не отправляет. Бэкенд ходит к нему по
+`http://tuya-bridge:8091`, наружу порт не открыт.
+
+Подключить на уже работающем сервере:
+
+```bash
+cd /opt/smarthome && sudo git pull
+sudo install -d -o 1000 -g 1000 data/tuya-bridge
+echo 'TUYA_BRIDGE_URL=http://tuya-bridge:8091' | sudo tee -a .env
+echo 'TUYA_BRIDGE_IMAGE=ghcr.io/tipokgg/smarthome-tuya-bridge:main' | sudo tee -a .env
+echo 'TUYA_BRIDGE_TRACK=ghcr.io/tipokgg/smarthome-tuya-bridge:main' | sudo tee -a .env
+```
+
+Вход — `tuya.json` в `data/tuya-bridge` (владелец 1000, права 600), потом `sudo docker compose up -d --wait`.
+Новый вход по QR делается на Маке (сервер входа `apigw.iotbing.com` из дома недоступен, 01.12.2026, нужен прокси —
+например `ssh -D 18080` на VPS; для работы моста прокси не нужен):
+
+```bash
+python3 -m venv /tmp/tuya && /tmp/tuya/bin/pip install tuya-device-sharing-sdk qrcode pysocks
+TUYA_BRIDGE_DATA=/tmp/tuya HTTPS_PROXY=socks5h://127.0.0.1:18080 \
+  /tmp/tuya/bin/python ~/smarthome/backend/tuya-bridge/tuya_bridge.py login <код пользователя>
+scp /tmp/tuya/tuya.json tipok@smarthome.local:/tmp/ && ssh tipok@smarthome.local \
+  'sudo install -o 1000 -g 1000 -m 600 /tmp/tuya.json /opt/smarthome/data/tuya-bridge/ && rm /tmp/tuya.json'
+```
+
+Код пользователя: Smart Life → «Я» → шестерёнка → «Аккаунт и безопасность» → «Код пользователя». QR печатается
+в терминале, сканировать сканером внутри Smart Life. Один `tuya.json` — один мост: вторая копия с тем же входом
+отзовёт токен у первой. После нового входа — `sudo docker compose restart tuya-bridge`.
 
 ## Камеры (go2rtc)
 

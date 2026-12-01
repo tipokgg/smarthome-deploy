@@ -70,3 +70,7 @@ update_service backend BACKEND
 if [[ -n "${TV_BRIDGE_TRACK:-}" ]]; then
   update_service tv-bridge TV_BRIDGE
 fi
+# мост к облаку Tuya; в .env, заведённом до него, переменных нет - тогда не трогаем
+if [[ -n "${TUYA_BRIDGE_TRACK:-}" ]]; then
+  update_service tuya-bridge TUYA_BRIDGE
+fi

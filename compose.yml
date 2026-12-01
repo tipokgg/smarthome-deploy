@@ -20,6 +20,8 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       # мост к телевизорам Android TV - сервис ниже
       TV_BRIDGE_URL: http://tv-bridge:8090
+      # мост к облаку Tuya (замок калитки) - сервис ниже; пусто - облако Tuya не опрашивается
+      TUYA_BRIDGE_URL: ${TUYA_BRIDGE_URL:-}
       # брокер MQTT, через который приходят Zigbee-устройства из zigbee2mqtt; пусто - Zigbee не слушаем
       ZIGBEE_MQTT_URL: ${ZIGBEE_MQTT_URL:-}
     volumes:
@@ -46,6 +48,23 @@ services:
       - ./data/tv-bridge:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 2s
+      retries: 3
+    logging: *logging
+
+  # мост к облаку Tuya, приложение Smart Life (исходник - smarthome-backend/tuya-bridge): заряд и события замка калитки,
+  # только чтение. Наружу порт не открыт: ходит к нему только бэкенд. В data/tuya-bridge - tuya.json с токенами входа
+  # и local_key (потеряется - входить по QR заново, см. README) и events.json с последними событиями
+  tuya-bridge:
+    image: ${TUYA_BRIDGE_IMAGE:-ghcr.io/tipokgg/smarthome-tuya-bridge:main}
+    restart: unless-stopped
+    volumes:
+      - ./data/tuya-bridge:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       start_period: 10s
