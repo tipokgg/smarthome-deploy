@@ -8,7 +8,8 @@
 #
 # Защиты в прошивке (не зависят от бэкенда):
 #   - нельзя закрыть все 7 контуров разом — насос коллектора не должен работать в закрытую систему;
-#   - если сервер дольше ${watchdog_minutes} мин не жмёт кнопку heartbeat, все контуры открываются.
+#   - если сервер дольше ${watchdog_minutes} мин не жмёт кнопку heartbeat, все контуры открываются;
+#   - если дольше ${reboot_minutes} мин — плата перезагружается (лечит зависший сетевой стек).
 #
 # Управление — REST API web_server: POST /switch/<name>/turn_on|turn_off, GET /switch/<name>.
 #
@@ -17,6 +18,7 @@
 substitutions:
   name: floor-heating
   watchdog_minutes: "15"
+  reboot_minutes: "30"
 
 esphome:
   name: ${name}
@@ -83,6 +85,19 @@ interval:
                 level: WARN
                 format: "Нет связи с сервером дольше ${watchdog_minutes} мин — открываю все контуры"
             - script.execute: open_all_loops
+      # 30.11.2026 плата пропала из сети на 12 ч: линк на порту горел, но ARP молчал — спас только сброс питания.
+      # Если сервер не достучался за ${reboot_minutes} мин, перезагружаемся: реле к этому моменту уже выключены
+      # (см. выше), а после старта они и так ALWAYS_OFF. Если лежит сам сервер, плата будет перезагружаться
+      # раз в ${reboot_minutes} мин — контуры всё это время открыты, так что это безвредно.
+      - if:
+          condition:
+            lambda: return millis() - id(last_heartbeat) > ${reboot_minutes} * 60UL * 1000UL;
+          then:
+            - logger.log:
+                level: ERROR
+                format: "Нет связи с сервером дольше ${reboot_minutes} мин — перезагружаюсь"
+            - delay: 1s
+            - lambda: App.safe_reboot();
 
 script:
   - id: open_all_loops
